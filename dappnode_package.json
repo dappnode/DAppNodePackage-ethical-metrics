@@ -1,6 +1,6 @@
 {
   "name": "ethical-metrics.dnp.dappnode.eth",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "upstream": [
     {
       "repo": "prometheus/prometheus",

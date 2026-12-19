@@ -25,7 +25,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Publish
-        run: npx @dappnode/dappnodesdk publish patch --dappnode_team_preset
+        shell: bash
+        run: |
+          manifest_version=$(jq -er '.version' dappnode_package.json)
+          next_minor_version=$(npx @dappnode/dappnodesdk next minor --provider remote | tail -n 1)
+          release_type=patch
+          if [[ "$manifest_version" == "$next_minor_version" ]]; then
+            release_type=minor
+          fi
+          npx @dappnode/dappnodesdk publish "$release_type" --dappnode_team_preset
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEVELOPER_ADDRESS: "0xf35960302a07022aba880dffaec2fdd64d5bf1c1"
