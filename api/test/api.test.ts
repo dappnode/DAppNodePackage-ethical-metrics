@@ -6,18 +6,19 @@ import net, { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { getServerName, loadTorInstance } from "../src/instance.ts";
 import { createMetricsServer, createRegisterServer } from "../src/servers.ts";
 import { createTorRequest } from "../src/torRequest.ts";
 
 const torInstance = "exampletestonionaddress.onion:9090";
 const serverName = "Grubby-Black-Shark";
-const servers: net.Server[] = [];
+const servers = new Set<net.Server>();
 after(() => servers.forEach((server) => server.close()));
 
-async function listen(server: net.Server | Server): Promise<string> {
-  servers.push(server);
-  server.listen(0, "127.0.0.1");
+async function listen(server: net.Server | Server, port = 0): Promise<string> {
+  servers.add(server);
+  server.listen(port, "127.0.0.1");
   await once(server, "listening");
   return `127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
@@ -186,6 +187,34 @@ test("package healthcheck", async () => {
   assert.equal(await check("toString"), 400);
 });
 
+function createSocksProxy(
+  target: string,
+  replyTo: (hostname: string) => number,
+) {
+  return net.createServer((socket) => {
+    socket.on("error", () => socket.destroy());
+    socket.once("data", () => {
+      socket.write(Buffer.from([5, 0]));
+      socket.once("data", (data) => {
+        assert.equal(data[3], 3, "the hostname was resolved locally");
+        const reply = replyTo(data.subarray(5, 5 + data[4]!).toString());
+        const response = Buffer.from([5, reply, 0, 1, 0, 0, 0, 0, 0, 0]);
+        if (reply !== 0) {
+          socket.end(response);
+          return;
+        }
+        socket.pause();
+        const [host, port] = target.split(":");
+        const upstream = net.connect(Number(port), host, () => {
+          socket.write(response);
+          socket.pipe(upstream).pipe(socket);
+        });
+        upstream.on("error", () => socket.destroy());
+      });
+    });
+  });
+}
+
 test("requests go through the proxy, which resolves the hostname", async () => {
   const target = await listen(
     http.createServer(async (req, res) => {
@@ -197,22 +226,9 @@ test("requests go through the proxy, which resolves the hostname", async () => {
   );
   const hostnames: string[] = [];
   const proxy = await listen(
-    net.createServer((socket) => {
-      socket.on("error", () => socket.destroy());
-      socket.once("data", () => {
-        socket.write(Buffer.from([5, 0]));
-        socket.once("data", (data) => {
-          assert.equal(data[3], 3, "the hostname was resolved locally");
-          hostnames.push(data.subarray(5, 5 + data[4]!).toString());
-          socket.pause();
-          const [host, port] = target.split(":");
-          const upstream = net.connect(Number(port), host, () => {
-            socket.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
-            socket.pipe(upstream).pipe(socket);
-          });
-          upstream.on("error", () => socket.destroy());
-        });
-      });
+    createSocksProxy(target, (hostname) => {
+      hostnames.push(hostname);
+      return 0;
     }),
   );
 
@@ -227,3 +243,49 @@ test("requests go through the proxy, which resolves the hostname", async () => {
   );
   assert.deepEqual(hostnames, ["hidden.test", "hidden.test"]);
 });
+
+test(
+  "registration waits for Tor to start and is sent only once",
+  { timeout: 5000 },
+  async () => {
+    const registrations: string[] = [];
+    const target = await listen(
+      http.createServer(async (req, res) => {
+        assert.equal(req.method, "POST");
+        assert.equal(req.url, "/targets");
+        registrations.push(Buffer.concat(await req.toArray()).toString());
+        res.end("registered");
+      }),
+    );
+    let tunnelAttempts = 0;
+    const proxy = createSocksProxy(target, () =>
+      tunnelAttempts++ === 0 ? 1 : 0,
+    );
+    const proxyAddress = await listen(proxy);
+    const { port } = proxy.address() as AddressInfo;
+    await new Promise<void>((resolve, reject) => {
+      proxy.close((error) => (error ? reject(error) : resolve()));
+    });
+
+    const proxyUrl = `socks5://${proxyAddress}`;
+    const url = new URL("http://hidden.test/targets");
+    const body = { instance: torInstance };
+    const requestWithShortTimeout = createTorRequest({
+      proxyUrl,
+      timeoutMs: 100,
+    });
+    await assert.rejects(requestWithShortTimeout("POST", url, body), {
+      name: "AbortError",
+    });
+
+    const request = createTorRequest({ proxyUrl });
+    const proxyReady = delay(100).then(() => listen(proxy, port));
+    const [result] = await Promise.all([
+      request("POST", url, body),
+      proxyReady,
+    ]).finally(() => proxyReady);
+    assert.equal(result, "registered");
+    assert.equal(tunnelAttempts, 2);
+    assert.deepEqual(registrations, [JSON.stringify(body)]);
+  },
+);
