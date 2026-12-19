@@ -1,37 +1,16 @@
 {
-  "include": ["src"],
-  "exclude": ["./node_modules/", "./dist/"],
   "compilerOptions": {
-    "module": "ESNext",
-    "target": "ESNext",
-    "moduleResolution": "node",
+    "target": "ES2024",
+    "module": "NodeNext",
+    "rootDir": "src",
     "outDir": "dist",
-
-    "skipLibCheck": true,
-    "allowSyntheticDefaultImports": true,
-
-    "pretty": true,
     "strict": true,
-    "sourceMap": true,
-    "alwaysStrict": true,
-    "strictNullChecks": true,
-    "strictFunctionTypes": true,
-    "strictBindCallApply": true,
-    "strictPropertyInitialization": true,
-    "useUnknownInCatchVariables": true,
-    "noImplicitAny": true,
-    "noImplicitThis": true,
+    "noUncheckedIndexedAccess": true,
     "noImplicitReturns": true,
-
-    "esModuleInterop": true,
-    "declaration": true,
-    "declarationMap": true,
-    "incremental": true,
-    "preserveWatchOutput": true
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "rewriteRelativeImportExtensions": true,
+    "types": ["node"]
   },
-  "ts-node": {
-    "esm": true,
-    "experimentalSpecifierResolution": "node",
-    "experimentalResolver": true
-  }
+  "include": ["src"]
 }
