@@ -120,6 +120,45 @@ test("register API", async () => {
   assert.equal(calls.length, 4);
 });
 
+test("rejects requests from other websites", async () => {
+  let calls = 0;
+  const api = await startApi(async () => ++calls);
+  const send = (
+    method: string,
+    path: string,
+    headers: http.OutgoingHttpHeaders,
+  ) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      http
+        .request(`${api}${path}`, { method, headers }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        })
+        .on("error", reject)
+        .end(method === "POST" ? '{"mail":"evil@example.com"}' : undefined);
+    });
+  const json = { "Content-Type": "application/json" };
+  const evil = { Origin: "http://evil.test" };
+
+  assert.equal(await send("POST", "/targets", { ...json, ...evil }), 403);
+  assert.equal(
+    await send("POST", "/targets", { ...json, Origin: "null" }),
+    403,
+  );
+  assert.equal(await send("DELETE", "/targets", evil), 403);
+  assert.equal(await send("POST", "/target-by-instance", evil), 403);
+  assert.equal(await send("GET", "/instance", { Host: "evil.test:3000" }), 403);
+  const text = { "Content-Type": "text/plain" };
+  assert.equal(await send("POST", "/targets", text), 415);
+  assert.equal(calls, 0);
+
+  const Host = "api-ui.ethical-metrics.dappnode:3000";
+  assert.equal(await send("POST", "/targets", { ...json, Host }), 200);
+  const Origin = "http://my.dappnode";
+  assert.equal(await send("DELETE", "/targets", { Host, Origin }), 200);
+  assert.equal(calls, 2);
+});
+
 test("reports upstream errors", async () => {
   const api = await startApi(async () => {
     throw new Error("Request failed with status code 422");

@@ -1,4 +1,5 @@
 import http, { type Server } from "node:http";
+import { isIP } from "node:net";
 import { logger } from "./logger.ts";
 import type { TorRequest } from "./torRequest.ts";
 
@@ -100,6 +101,7 @@ export function createRegisterServer({
     let status = 200;
     let body: object;
     try {
+      assertTrustedCaller(req);
       const url = new URL(req.url ?? "/", "http://localhost");
       const route = `${req.method} ${url.pathname}`;
       if (!Object.hasOwn(routes, route)) throw new HttpError(404, "Not found");
@@ -146,6 +148,24 @@ export function createMetricsServer({
   });
 }
 
+/**
+ * CORS does not stop other websites from sending requests, only from reading
+ * the responses. The DAPPMANAGER backend does not send an Origin header.
+ */
+function assertTrustedCaller(req: http.IncomingMessage): void {
+  const { origin, host = "" } = req.headers;
+  if (origin !== undefined && origin !== allowedOrigin) {
+    throw new HttpError(403, "Origin not allowed");
+  }
+  // Against DNS rebinding, which needs a domain owned by the attacker
+  const hostname = host.replace(/:\d+$/, "").toLowerCase();
+  const trusted =
+    hostname === "localhost" ||
+    hostname.endsWith(".dappnode") ||
+    isIP(hostname.replace(/^\[|\]$/g, "")) !== 0;
+  if (!trusted) throw new HttpError(403, "Host not allowed");
+}
+
 async function readJsonObject(
   req: http.IncomingMessage,
 ): Promise<Record<string, unknown>> {
@@ -157,6 +177,10 @@ async function readJsonObject(
     chunks.push(chunk);
   }
   if (size === 0) return {};
+  const type = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") {
+    throw new HttpError(415, "Content-Type must be application/json");
+  }
   try {
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     if (body && typeof body === "object" && !Array.isArray(body)) {
