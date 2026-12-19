@@ -1,41 +1,38 @@
-import logger from "./modules/logger/index.js";
-import { startRegisterApi } from "./modules/server/register/index.js";
-import axios from "axios";
-import { loadServerName, loadTorInstance } from "./modules/env/index.js";
-import { startMetricsApi } from "./modules/server/metrics/index.js";
+import {
+  getServerName,
+  loadTorInstance,
+  sendToDappmanager,
+} from "./instance.ts";
+import { logger } from "./logger.ts";
+import { createMetricsServer, createRegisterServer } from "./servers.ts";
+import { createTorRequest } from "./torRequest.ts";
 
 const registerUrl = "https://ethical-metrics.dappnode.io";
-logger.info(`Using register URL: ${registerUrl}`);
 
-logger.info(`Retrieving tor instance...`);
-const torInstance = await loadTorInstance();
-logger.info(`Loaded TOR instance: ${torInstance}`);
-
-logger.info(`Retrieving server name...`);
-const serverName = await loadServerName(torInstance);
-logger.info(`Loaded server name: ${serverName}`);
-
-// Start server API
-logger.info(`Starting register API...`);
-const registerServer = startRegisterApi({
-  torInstance,
-  registerUrl,
-  serverName,
-});
-logger.info(`Starting metrics API...`);
-const metricsServer = startMetricsApi({
-  torInstance,
-  serverName,
-});
-
-// Graceful shutdown
-function handle(signal: string): void {
-  logger.info(`${signal} received. Shutting down...`);
-  registerServer.close();
-  metricsServer.close();
-  process.exit(0);
+for (const signal of ["SIGTERM", "SIGINT", "SIGQUIT"] as const) {
+  process.on(signal, () => {
+    logger.info(`${signal} received. Shutting down...`);
+    process.exit(0);
+  });
 }
 
-process.on("SIGTERM", () => handle("SIGTERM"));
-process.on("SIGINT", () => handle("SIGINT"));
-process.on("SIGQUIT", () => handle("SIGQUIT"));
+logger.info("Waiting for the Tor instance...");
+const torInstance = await loadTorInstance();
+const serverName = getServerName(torInstance);
+logger.info(`Tor instance: ${torInstance}, server name: ${serverName}`);
+
+await Promise.all([
+  sendToDappmanager("torInstance", torInstance),
+  sendToDappmanager("serverName", serverName),
+]);
+
+createRegisterServer({
+  torInstance,
+  serverName,
+  registerUrl,
+  torRequest: createTorRequest(),
+}).listen(3000, () => logger.info("Register API is running on port 3000"));
+
+createMetricsServer({ torInstance, serverName }).listen(9090, () =>
+  logger.info("Metrics server listening on port 9090"),
+);

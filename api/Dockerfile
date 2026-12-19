@@ -1,29 +1,18 @@
-ARG NODE_VERSION=20.5.0
-
-FROM node:${NODE_VERSION}-alpine as build
-
-# Build a node server and final stage serve it
-
+FROM node:24.24.0-alpine3.24 AS base
 WORKDIR /app
-
 COPY package.json package-lock.json ./
 
-RUN npm install
+FROM base AS build
+RUN npm ci
+COPY tsconfig.json ./
+COPY src ./src
+COPY test ./test
+RUN npm run build && npm test
 
-COPY . .
-
-RUN npm run build
-
-FROM node:${NODE_VERSION}-alpine
-
-WORKDIR /app
-
+FROM base
+ENV NODE_ENV=production
+RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
-
-COPY --from=build /app/node_modules ./node_modules
-
-COPY --from=build /app/package.json ./package.json
-
-EXPOSE 3000
-
+EXPOSE 3000 9090
+# Runs as root: the Tor hidden service directory is only readable by its owner
 CMD ["node", "dist/index.js"]
